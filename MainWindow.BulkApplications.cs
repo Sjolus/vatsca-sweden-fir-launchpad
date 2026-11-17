@@ -141,14 +141,14 @@ public partial class MainWindow
     {
         if (StartBlockReason(target) is { } blocked) throw new InvalidOperationException(blocked);
         ProcessStartInfo start;
-        bool maximizeBrowser = false;
+        BrowserRestoreSequence? browserRestore = null;
         if (target.IsBrowser)
         {
             var profile = Path.Combine(AppDataDir, target.Id + "Profile");
             start = new(ApplicationBrowserPath) { UseShellExecute = false };
             start.ArgumentList.Add("--app=" + target.LaunchPath);
             start.ArgumentList.Add("--user-data-dir=" + profile);
-            maximizeBrowser = AddBrowserPlacementArguments(target.Id, start);
+            browserRestore = AddBrowserPlacementArguments(target.Id, start);
         }
         else if (target.IsEuroScope)
         {
@@ -165,7 +165,7 @@ public partial class MainWindow
         if (target.IsBrowser) RememberBrowser(target.Id, process);
         // Direct start returns the real EuroScope process; remember it for per-instance Show/Close.
         if (target.IsEuroScope) EuroScopeInstances.TryRecord(euroScopeEntryId, target.ProfilePath, euroScopeOrder, process);
-        if (maximizeBrowser) MaximizeBrowserWhenShown(target.Id);
+        if (browserRestore is not null) RestoreBrowserWhenShown(target.Id, browserRestore);
         ReportingService.RecordUsage(ReportingEventName.ApplicationOpened,
             new ReportingDetails { Application = ReportingApplicationFor(target.Id), Operation = ReportingOperation.Launch });
         Logger.Log("LAUNCH", target.Id + ": start requested");
