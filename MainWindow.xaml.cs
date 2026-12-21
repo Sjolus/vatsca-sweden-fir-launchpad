@@ -110,6 +110,7 @@ public partial class MainWindow : Window
         es.SelectedProfile = es.Profiles.FirstOrDefault(p => p.FilePath == savedPath)
                              ?? es.Profiles.FirstOrDefault(p => p.FilePath == previous)
                              ?? es.Profiles[0];
+        RefreshEuroScopeLaunchSetPresentation();
 
     }
 
@@ -155,6 +156,9 @@ public partial class MainWindow : Window
             }
             result.IsRunning = ApplicationProcessControl.Find(result.LaunchPath).Count > 0;
         }
+        // Also notices launch-set profiles deleted or restored while Launchpad is open.
+        RefreshEuroScopeLaunchSetPresentation();
+        UpdateEuroScopeInstanceSummary();
         RefreshBulkActionAvailability();
     }
 
@@ -543,8 +547,15 @@ public partial class MainWindow : Window
         return saved;
     }
 
-    private void Launch_Click(object sender, RoutedEventArgs e)
+    private async void Launch_Click(object sender, RoutedEventArgs e)
     {
+        // The launch set acquires its own lease for the whole sequence, including delays.
+        if (sender is FrameworkElement { DataContext: CheckResult { HasEuroScopeManagement: true } euroScope } &&
+            LaunchSetActive && euroScope.LaunchEnabled && RunningCopies(euroScope).Count == 0)
+        {
+            await LaunchEuroScopeSetAsync(euroScope);
+            return;
+        }
         if (!CanRunSoftwareAction() || !TryAcquireMaintenanceGuard(out var lease)) return;
         using var guard = lease;
         if (sender is not FrameworkElement { DataContext: CheckResult result }) return;
@@ -603,11 +614,12 @@ public partial class MainWindow : Window
         {
             if (!separatorAdded && profile.FilePath != null)
             {
-                menu.Items.Add(new System.Windows.Controls.Separator());
+                // Separates "No profile" from the real profiles; never a leading separator.
+                if (menu.Items.Count > 0) menu.Items.Add(new System.Windows.Controls.Separator());
                 separatorAdded = true;
             }
 
-            bool isSelected = result.SelectedProfile == profile;
+            bool isSelected = result.SelectedProfile == profile && !(result.HasEuroScopeManagement && LaunchSetActive);
             var item = new System.Windows.Controls.MenuItem
             {
                 Header = (isSelected ? "✓  " : "    ") + profile.DisplayName
@@ -619,9 +631,52 @@ public partial class MainWindow : Window
                 using var guard = lease;
                 result.SelectedProfile = captured;
                 _settings.LastEuroscopeProfile = captured.FilePath ?? string.Empty;
+                // A single profile replaces the launch set for launching; the set stays saved.
+                if (result.HasEuroScopeManagement) _settings.ActiveEuroScopeLaunchSetId = null;
+                RefreshEuroScopeLaunchSetPresentation();
                 SaveSessionSettings("EuroScope profile choice saved.");
             };
             menu.Items.Add(item);
+        }
+        if (result.HasEuroScopeManagement && LaunchSets.Count > 0)
+        {
+            // Launch sets sit below the single profiles, just above Edit launch sets.
+            menu.Items.Add(new System.Windows.Controls.Separator());
+            foreach (var set in LaunchSets)
+            {
+                int setCount = EnabledEntries(set).Count;
+                var missing = MissingProfileNames(set);
+                var setItem = new System.Windows.Controls.MenuItem
+                {
+                    Header = (set.Id == ActiveLaunchSet?.Id && setCount > 0 ? "✓  " : "    ") +
+                        $"{set.Name} ({setCount} profile{(setCount == 1 ? "" : "s")})" +
+                        (missing.Count > 0 ? $"  ⚠ {missing.Count} missing" : ""),
+                    IsEnabled = setCount > 0,
+                    ToolTip = setCount == 0 ? "Enable at least one instance in Edit launch sets…"
+                        : missing.Count > 0 ? $"Profile{(missing.Count == 1 ? "" : "s")} not found: {string.Join(", ", missing)}. " +
+                            "Launch skips the missing profiles; fix them in Edit launch sets…"
+                        : "Launch starts these instances in order."
+                };
+                if (missing.Count > 0) setItem.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "ApplicationWarningText");
+                var setId = set.Id;
+                var setName = set.Name;
+                setItem.Click += (_, _) =>
+                {
+                    if (!TryAcquireMaintenanceGuard(out var lease)) return;
+                    using var guard = lease;
+                    _settings.ActiveEuroScopeLaunchSetId = setId;
+                    RefreshEuroScopeLaunchSetPresentation();
+                    SaveSessionSettings(setName + " selected for Launch.");
+                };
+                menu.Items.Add(setItem);
+            }
+        }
+        if (result.HasEuroScopeManagement)
+        {
+            menu.Items.Add(new System.Windows.Controls.Separator());
+            var edit = new System.Windows.Controls.MenuItem { Header = "    Edit launch sets…" };
+            edit.Click += (_, _) => EditLaunchSet(result);
+            menu.Items.Add(edit);
         }
         menu.PlacementTarget = (System.Windows.UIElement)sender;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
