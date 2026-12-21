@@ -134,19 +134,21 @@ public partial class MainWindow
 
     // Guard-free core shared by one confirmed bulk operation and a single-row launch.
     // The outer handler owns the maintenance lease; nested acquisition is not reentrant.
-    private static bool StartApplicationCore(ApplicationActionTarget target) =>
+    private bool StartApplicationCore(ApplicationActionTarget target) =>
         StartApplicationCore(target, SingleLaunchEntryId, 1);
 
-    private static bool StartApplicationCore(ApplicationActionTarget target, Guid euroScopeEntryId, int euroScopeOrder)
+    private bool StartApplicationCore(ApplicationActionTarget target, Guid euroScopeEntryId, int euroScopeOrder)
     {
         if (StartBlockReason(target) is { } blocked) throw new InvalidOperationException(blocked);
         ProcessStartInfo start;
+        BrowserMaximizeSequence? browserMaximize = null;
         if (target.IsBrowser)
         {
             var profile = Path.Combine(AppDataDir, target.Id + "Profile");
             start = new(ApplicationBrowserPath) { UseShellExecute = false };
             start.ArgumentList.Add("--app=" + target.LaunchPath);
             start.ArgumentList.Add("--user-data-dir=" + profile);
+            browserMaximize = AddBrowserPlacementArguments(target.Id, start);
         }
         else if (target.IsEuroScope)
         {
@@ -163,6 +165,7 @@ public partial class MainWindow
         if (target.IsBrowser) RememberBrowser(target.Id, process);
         // Direct start returns the real EuroScope process; remember it for per-instance Show/Close.
         if (target.IsEuroScope) EuroScopeInstances.TryRecord(euroScopeEntryId, target.ProfilePath, euroScopeOrder, process);
+        if (browserMaximize is not null) MaximizeBrowserWhenShown(target.Id, browserMaximize);
         ReportingService.RecordUsage(ReportingEventName.ApplicationOpened,
             new ReportingDetails { Application = ReportingApplicationFor(target.Id), Operation = ReportingOperation.Launch });
         Logger.Log("LAUNCH", target.Id + ": start requested");
